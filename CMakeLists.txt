@@ -231,7 +231,9 @@ if(NOT Boost_FOUND AND (BUILD_GAME_SERVER OR BUILD_LOGIN_SERVER))
 endif()
 
 # Win32 delivered packages
-if(WIN32 AND (BUILD_GAME_SERVER OR BUILD_LOGIN_SERVER OR BUILD_EXTRACTORS))
+# The MySQL and OpenSSL import libraries shipped in dep/lib are MSVC .lib files and are only usable
+# by MSVC. A MinGW build (including a cross build from another host) resolves them like *nix does.
+if(WIN32 AND MSVC AND (BUILD_GAME_SERVER OR BUILD_LOGIN_SERVER OR BUILD_EXTRACTORS))
   set(MYSQL_INCLUDE_DIR "${CMAKE_SOURCE_DIR}/dep/lib/include/mysql")
   set(MYSQL_LIBRARY "${CMAKE_SOURCE_DIR}/dep/lib/${DEP_ARCH}_release/libmysql.lib")
   set(MYSQL_DEBUG_LIBRARY "${CMAKE_SOURCE_DIR}/dep/lib/${DEP_ARCH}_debug/libmysql.lib")
@@ -246,6 +248,17 @@ if(WIN32 AND (BUILD_GAME_SERVER OR BUILD_LOGIN_SERVER OR BUILD_EXTRACTORS))
      "${CMAKE_SOURCE_DIR}/dep/lib/${DEP_ARCH}_debug/libssl.lib"
      "${CMAKE_SOURCE_DIR}/dep/lib/${DEP_ARCH}_debug/legacy.lib"
   )
+endif()
+
+# MinGW-specific packages: no import libraries are shipped for this toolchain, so look them up.
+# MYSQL_INCLUDE_DIR / MYSQL_LIBRARY may be pointed at a cross-built client library instead.
+if(WIN32 AND NOT MSVC AND (BUILD_GAME_SERVER OR BUILD_LOGIN_SERVER OR BUILD_EXTRACTORS))
+  if(NOT MYSQL_LIBRARY OR NOT MYSQL_INCLUDE_DIR)
+    find_package(MySQL REQUIRED)
+  endif()
+  find_package(OpenSSL REQUIRED)
+  message(STATUS "MinGW: using MySQL library ${MYSQL_LIBRARY}")
+  message(STATUS "MinGW: using OpenSSL libraries ${OPENSSL_LIBRARIES}")
 endif()
 
 # *nix-specific packages

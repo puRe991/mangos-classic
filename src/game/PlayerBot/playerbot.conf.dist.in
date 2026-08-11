@@ -21,11 +21,24 @@ ConfVersion=2019031701
 #    PlayerbotAI.FollowDistanceMin
 #    PlayerbotAI.FollowDistanceMax
 #        Min. and Max. follow distance for bots
-#        Default: 0.5 / 1.0
+#        Bots pick a random distance in this range, so a wider range spreads the group out.
+#        Keeping everyone within a yard of the master means a single cleave, chain effect or
+#        melee AoE hits the whole group at once.
+#        Default: 2.0 / 6.0
 #
 #    PlayerbotAI.MaxNumBots
-#        Limits the number of bots per account (Max 9)
+#        Limits the number of bots per account
+#        A 40 man raid needs 39 bots, so raise this if you want to fill a raid on your own.
 #        Default: 9
+#
+#    PlayerbotAI.AllowCrossAccountBots
+#        Allow summoning bots that belong to a different account than the master.
+#        Needed to fill a raid from characters spread over several accounts, since one account
+#        rarely holds 39 characters.
+#        WARNING: on a shared realm this lets any player drive any other player's characters.
+#        Only enable this on a private or single player server.
+#        Default: 0 - off
+#                 1 - on
 #
 #    PlayerbotAI.RestrictBotLevel
 #        Restrict the allowed bot level (Current Max 60)
@@ -74,9 +87,10 @@ ConfVersion=2019031701
 
 PlayerbotAI.DisableBots = 0
 PlayerbotAI.DebugWhisper = 0
-PlayerbotAI.FollowDistanceMin = 0.5
-PlayerbotAI.FollowDistanceMax = 1.0
+PlayerbotAI.FollowDistanceMin = 2.0
+PlayerbotAI.FollowDistanceMax = 6.0
 PlayerbotAI.MaxNumBots = 9
+PlayerbotAI.AllowCrossAccountBots = 0
 PlayerbotAI.RestrictBotLevel = 60
 PlayerbotAI.BotguyQuests = ""
 PlayerbotAI.BotguyCost = 0

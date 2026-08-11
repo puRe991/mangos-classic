@@ -72,6 +72,7 @@ class PlayerbotMgr
         uint32 m_confRestrictBotLevel;
         uint32 m_confDisableBotsInRealm;
         uint32 m_confMaxNumBots;
+        bool m_confAllowCrossAccountBots;
         bool m_confDisableBots;
         bool m_confDebugWhisper;
         float m_confFollowDistance[2];

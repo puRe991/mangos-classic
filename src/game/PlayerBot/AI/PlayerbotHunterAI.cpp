@@ -382,6 +382,23 @@ bool PlayerbotHunterAI::IsTargetEnraged(Unit* pTarget)
     return false;
 }
 
+/**
+ * DoThreatManagement()
+ * Feign Death drops the hunter off the threat table entirely. It was only ever used at 20% health or
+ * against a world boss, never to actually manage threat.
+ */
+CombatManeuverReturns PlayerbotHunterAI::DoThreatManagement(Unit* pTarget)
+{
+    if (!pTarget || !m_bot.IsAlive())
+        return RETURN_NO_ACTION_OK;
+
+    if (FEIGN_DEATH > 0 && m_bot.IsSpellReady(FEIGN_DEATH) && !m_bot.HasAura(FEIGN_DEATH, EFFECT_INDEX_0)
+            && m_ai.CastSpell(FEIGN_DEATH, m_bot) == SPELL_CAST_OK)
+        return RETURN_CONTINUE;
+
+    return RETURN_NO_ACTION_OK;
+}
+
 void PlayerbotHunterAI::DoNonCombatActions()
 {
     if (!m_rangedCombat || m_ai.GetCombatStyle() == PlayerbotAI::COMBAT_MELEE)

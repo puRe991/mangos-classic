@@ -251,7 +251,9 @@ elseif(SQLITE AND SQLite3_FOUND)
 else()
   target_include_directories(${LIBRARY_NAME} PUBLIC ${MYSQL_INCLUDE_DIR})
   target_link_libraries(${LIBRARY_NAME} PUBLIC ${MYSQL_LIBRARY})
-  if (WIN32)
+  # Only MSVC consumes the prebuilt dependency DLLs shipped in dep/lib, and xcopy only exists when
+  # the build actually runs on Windows (a MinGW cross build does not).
+  if (WIN32 AND MSVC)
     # Add provided dependency lib to dev folder
     string(REGEX REPLACE "/" "\\\\" LibFolder ${DEV_PROVIDED_LIBS_FOLDER})
     add_custom_command(TARGET ${LIBRARY_NAME} POST_BUILD

@@ -75,6 +75,19 @@ class PlayerbotClassAI
         virtual void DoNonCombatActions();
         bool EatDrinkBandage(bool bMana = true, unsigned char foodPercent = 50, unsigned char drinkPercent = 50, unsigned char bandagePercent = 70);
 
+        // Scan for hostile ground effects the bot is standing in and move out of them.
+        // Returns true when a movement was ordered, in which case the caller must not act this tick.
+        bool AvoidAoE(Unit* pTarget);
+
+        // Try to shed threat with a class ability (Feign Death, Vanish, Fade, ...).
+        // Called when a non-tank bot is about to pull its target off the tank.
+        virtual CombatManeuverReturns DoThreatManagement(Unit* pTarget);
+
+        // Cast spellId at pTarget only if pTarget is actually casting something interruptible.
+        // Firing interrupts blindly on cooldown - which is what the class AIs used to do - means the
+        // interrupt is never available when it is actually needed.
+        bool TryInterrupt(uint32 spellId, Unit* pTarget);
+
         // Utilities
         virtual bool CastHoTOnTank();
         JOB_TYPE GetBotJob(Player* target);
@@ -99,6 +112,8 @@ class PlayerbotClassAI
         bool FindTargetAndHeal();
         bool NeedGroupBuff(uint32 groupBuffSpellId, uint32 singleBuffSpellId);
         Player* GetHealTarget(JOB_TYPE type = JOB_ALL, bool onlyPickFromSameGroup = false);
+        // True when another bot healer in the group is already casting a heal at target.
+        bool IsAlreadyBeingHealed(Player* target);
         Player* GetDispelTarget(DispelType dispelType, JOB_TYPE type = JOB_ALL, bool bMustBeOOC = false);
         Player* GetResurrectionTarget(JOB_TYPE type = JOB_ALL, bool bMustBeOOC = true);
 

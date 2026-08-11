@@ -28,9 +28,12 @@ PlayerbotClassAI::PlayerbotClassAI(Player& master, Player& bot, PlayerbotAI& ai)
     : m_master(master), m_bot(bot), m_ai(ai)
 {
 
-    m_MinHealthPercentTank   = 80;
-    m_MinHealthPercentHealer = 60;
-    m_MinHealthPercentDPS    = 30;
+    // Healing thresholds. These used to sit at 80/60/30, which does not survive a raid boss: a tank
+    // can lose 40% of its health in a single swing, so by the time an 80% trigger fires and a heal
+    // finishes casting the tank is already dead. Start healing earlier instead.
+    m_MinHealthPercentTank   = 90;
+    m_MinHealthPercentHealer = 70;
+    m_MinHealthPercentDPS    = 45;
     m_MinHealthPercentMaster = m_MinHealthPercentDPS;
 
     ClearWait();
@@ -251,6 +254,41 @@ bool PlayerbotClassAI::FindTargetAndHeal()
  * Will need extensive re-write for co-operation amongst multiple healers. As it stands, multiple healers would all pick the same 'ideal'
  * healing target.
  */
+/**
+ * IsAlreadyBeingHealed()
+ * return boolean Returns true when another bot healer of the group is already casting a heal at target.
+ *
+ * Every healer runs the same priority list against the same health values, so without this they all
+ * pick the identical "ideal" target: one heal lands and the rest is overheal while everybody else in
+ * the raid goes unhealed. Checking what the other healers are currently casting spreads them out
+ * without needing any shared state.
+ */
+bool PlayerbotClassAI::IsAlreadyBeingHealed(Player* target)
+{
+    if (!target || !m_bot.GetGroup())
+        return false;
+
+    for (GroupReference* ref = m_bot.GetGroup()->GetFirstMember(); ref; ref = ref->next())
+    {
+        Player* member = ref->getSource();
+        if (!member || member == &m_bot || !member->IsAlive())
+            continue;
+
+        PlayerbotAI* memberAI = member->GetPlayerbotAI();
+        if (!memberAI || !memberAI->IsHealer())
+            continue;
+
+        Spell* pSpell = memberAI->GetCurrentSpell();
+        if (!pSpell || !IsPositiveSpell(pSpell->m_spellInfo->Id))
+            continue;
+
+        if (pSpell->m_targets.getUnitTarget() == target)
+            return true;
+    }
+
+    return false;
+}
+
 Player* PlayerbotClassAI::GetHealTarget(JOB_TYPE type, bool onlyPickFromSameGroup)
 {
     if (!m_bot.IsAlive() || m_bot.IsInDuel()) return nullptr;
@@ -273,6 +311,13 @@ Player* PlayerbotClassAI::GetHealTarget(JOB_TYPE type, bool onlyPickFromSameGrou
             if (job & type)
             {
                 uiHealthPercentage = int(groupMember->GetMaxHealth() != 0 ? groupMember->GetHealth() * 100 / groupMember->GetMaxHealth() : 0);
+
+                // Leave targets another healer is already casting at to that healer, so the healers
+                // spread over the raid instead of all stacking on the same one. Below a third health
+                // a second heal on the way is worth the overheal.
+                if (uiHealthPercentage > 33 && IsAlreadyBeingHealed(groupMember))
+                    continue;
+
                 targets.push_back(heal_priority(groupMember, uiHealthPercentage, job));
             }
         }
@@ -384,6 +429,127 @@ Player* PlayerbotClassAI::GetHealTarget(JOB_TYPE type, bool onlyPickFromSameGrou
     if (x > -1) return targets.at(x).p;
 
     return nullptr;
+}
+
+/**
+ * AvoidAoE()
+ * return boolean Returns true when the bot was ordered to move out of a hostile ground effect.
+ *
+ * The class AIs ship a complete set of FleeFrom*IfCan() helpers but nothing ever called them, so bots
+ * would happily stand in Rain of Fire, Blast Wave or a trap until they died. This walks the auras the
+ * bot is currently carrying and flees the ones that come from a hostile persistent area effect.
+ *
+ * params: pTarget Unit* the current combat target, used to pick a sensible direction to flee towards
+ */
+bool PlayerbotClassAI::AvoidAoE(Unit* pTarget)
+{
+    if (!m_bot.IsAlive() || m_bot.IsInDuel())
+        return false;
+
+    // Do not try to walk out of anything while rooted, stunned or otherwise unable to move
+    if (m_bot.hasUnitState(UNIT_STAT_CAN_NOT_MOVE) || m_bot.IsTaxiFlying())
+        return false;
+
+    Unit::SpellAuraHolderMap const& auras = m_bot.GetSpellAuraHolderMap();
+    for (const auto& itr : auras)
+    {
+        SpellAuraHolder* holder = itr.second;
+        if (!holder || holder->IsDeleted())
+            continue;
+
+        SpellEntry const* spellProto = holder->GetSpellProto();
+        if (!spellProto)
+            continue;
+
+        // Only ground effects: a persistent area aura sits on a spot in the world, so stepping out of
+        // it actually helps. A plain debuff follows the bot and fleeing would achieve nothing.
+        if (!HasPersistentAuraEffect(spellProto))
+            continue;
+
+        // Only hostile ones - standing in a friendly Consecration or Healing Stream is fine
+        Unit* caster = holder->GetCaster();
+        if (!caster || !m_bot.CanAttack(caster))
+            continue;
+
+        // ... and only the ones that actually hurt
+        bool harmful = false;
+        for (uint32 i = EFFECT_INDEX_0; i < MAX_EFFECT_INDEX; ++i)
+        {
+            if (spellProto->Effect[i] != SPELL_EFFECT_APPLY_AURA && spellProto->Effect[i] != SPELL_EFFECT_PERSISTENT_AREA_AURA)
+                continue;
+
+            switch (spellProto->EffectApplyAuraName[i])
+            {
+                case SPELL_AURA_PERIODIC_DAMAGE:
+                case SPELL_AURA_PERIODIC_DAMAGE_PERCENT:
+                case SPELL_AURA_PERIODIC_LEECH:
+                case SPELL_AURA_PERIODIC_MANA_LEECH:
+                    harmful = true;
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        if (!harmful)
+            continue;
+
+        if (FleeFromAoEIfCan(spellProto->Id, pTarget))
+        {
+            m_ai.TellMaster("Moving out of %s!", spellProto->SpellName[0]);
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
+ * DoThreatManagement()
+ * Default implementation: a bot with no threat dropping ability simply holds its damage, which the
+ * caller already takes care of. Classes that can actively shed threat override this.
+ */
+CombatManeuverReturns PlayerbotClassAI::DoThreatManagement(Unit* /*pTarget*/)
+{
+    return RETURN_NO_ACTION_OK;
+}
+
+/**
+ * TryInterrupt()
+ * return boolean Returns true when an interrupt was cast at pTarget.
+ *
+ * The class AIs used to fire Kick, Pummel, Shield Bash and Earth Shock as plain rotation filler on
+ * cooldown, so the interrupt was reliably unavailable at the moment it mattered. Only spend it when
+ * the target is really casting something that can be stopped.
+ */
+bool PlayerbotClassAI::TryInterrupt(uint32 spellId, Unit* pTarget)
+{
+    if (!spellId || !pTarget || !pTarget->IsAlive())
+        return false;
+
+    if (!m_bot.IsSpellReady(spellId))
+        return false;
+
+    // Is the target casting at all?
+    Spell* pCasting = nullptr;
+    for (uint32 type = CURRENT_FIRST_NON_MELEE_SPELL; type < CURRENT_MAX_SPELL; ++type)
+    {
+        if (Spell* pSpell = pTarget->GetCurrentSpell(CurrentSpellTypes(type)))
+        {
+            pCasting = pSpell;
+            break;
+        }
+    }
+
+    if (!pCasting)
+        return false;
+
+    // Only spells that can be locked out by a silence effect are worth spending a kick on
+    SpellEntry const* pCastInfo = pCasting->m_spellInfo;
+    if (!pCastInfo || pCastInfo->PreventionType != SPELL_PREVENTION_TYPE_SILENCE)
+        return false;
+
+    return m_ai.CastSpell(spellId, *pTarget) == SPELL_CAST_OK;
 }
 
 /**

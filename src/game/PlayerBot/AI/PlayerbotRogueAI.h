@@ -87,6 +87,9 @@ class PlayerbotRogueAI : PlayerbotClassAI
         // all non combat actions go here, ex buffs, heals, rezzes
         void DoNonCombatActions() override;
 
+        // drop threat with Vanish before pulling the target off the tank
+        CombatManeuverReturns DoThreatManagement(Unit* pTarget) override;
+
     private:
         CombatManeuverReturns DoFirstCombatManeuverPVE(Unit* pTarget) override;
         CombatManeuverReturns DoNextCombatManeuverPVE(Unit* pTarget) override;

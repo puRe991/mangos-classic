@@ -188,6 +188,12 @@ CombatManeuverReturns PlayerbotShamanAI::DoNextCombatManeuverPVE(Unit* pTarget)
     if (FindTargetAndHeal())
         return RETURN_CONTINUE;
 
+    // Earth Shock is the shaman's only interrupt. Spending it as plain rotation filler - which the
+    // damage branches below do - means it is never off cooldown when something actually needs kicking,
+    // so try the interrupt first.
+    if (TryInterrupt(EARTH_SHOCK, pTarget))
+        return RETURN_CONTINUE;
+
     // Damage Spells
     DropTotems();
     CheckShields();

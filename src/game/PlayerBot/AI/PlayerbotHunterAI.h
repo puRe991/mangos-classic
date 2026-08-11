@@ -105,6 +105,9 @@ class PlayerbotHunterAI : PlayerbotClassAI
         // buff a specific player, usually a real PC who is not in group
         //void BuffPlayer(Player *target);
 
+        // drop threat with Feign Death before pulling the target off the tank
+        CombatManeuverReturns DoThreatManagement(Unit* pTarget) override;
+
     private:
         CombatManeuverReturns DoFirstCombatManeuverPVE(Unit* pTarget) override;
         CombatManeuverReturns DoNextCombatManeuverPVE(Unit* pTarget) override;

@@ -91,6 +91,9 @@ class PlayerbotPriestAI : PlayerbotClassAI
         // all non combat actions go here, ex buffs, heals, rezzes
         void DoNonCombatActions() override;
 
+        // shed threat with Fade before pulling the target off the tank
+        CombatManeuverReturns DoThreatManagement(Unit* pTarget) override;
+
         // Utility Functions
         bool CastHoTOnTank() override;
 

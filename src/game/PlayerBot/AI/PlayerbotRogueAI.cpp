@@ -365,8 +365,11 @@ CombatManeuverReturns PlayerbotRogueAI::DoNextCombatManeuverPVP(Unit* pTarget)
             break;
 
         case RogueSpellPreventing:
-            if ((KIDNEY_SHOT > 0 && m_bot.GetComboPoints() >= 2 && m_ai.CastSpell(KIDNEY_SHOT, *pTarget) == SPELL_CAST_OK) ||
-                (KICK > 0 && m_ai.CastSpell(KICK, *pTarget) == SPELL_CAST_OK))
+            // Only spend the interrupt when the target is really casting something interruptible,
+            // and only when the ability is actually off cooldown.
+            if ((KIDNEY_SHOT > 0 && m_bot.IsSpellReady(KIDNEY_SHOT) && m_bot.GetComboPoints() >= 2
+                    && TryInterrupt(KIDNEY_SHOT, pTarget))
+                || TryInterrupt(KICK, pTarget))
                 return RETURN_CONTINUE;
         // break; // No action? Go combat!
 
@@ -459,6 +462,22 @@ Item* PlayerbotRogueAI::FindPoison() const
             return poison;
     }
     return nullptr;
+}
+
+/**
+ * DoThreatManagement()
+ * Vanish wipes the rogue's threat completely. It used to be spent only as a panic button below 20%
+ * health, which is far too late in a raid: by then the rogue already has the boss on it.
+ */
+CombatManeuverReturns PlayerbotRogueAI::DoThreatManagement(Unit* pTarget)
+{
+    if (!pTarget || !m_bot.IsAlive())
+        return RETURN_NO_ACTION_OK;
+
+    if (VANISH > 0 && m_bot.IsSpellReady(VANISH) && m_ai.CastSpell(VANISH) == SPELL_CAST_OK)
+        return RETURN_CONTINUE;
+
+    return RETURN_NO_ACTION_OK;
 }
 
 void PlayerbotRogueAI::DoNonCombatActions()

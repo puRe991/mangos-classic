@@ -2350,8 +2350,26 @@ void PlayerbotAI::DoNextCombatManeuver()
         }
     }
 
+    // Getting out of a hostile ground effect beats anything else the bot could be doing right now
+    if (GetClassAI()->AvoidAoE(m_targetCombat))
+        return;
+
+    // Honour the ORDERS_RESIST_* orders at the start of a fight. These orders could be set but were
+    // never acted upon anywhere.
+    if (m_targetChanged && UseResistancePotion())
+        return;
+
     // do normal combat movement
     DoCombatMovement();
+
+    // Hold damage when about to rip the target off the tank. Without this every damage dealer runs
+    // its rotation flat out and pulls aggro on any fight that lasts more than a few seconds.
+    if (ShouldThrottleThreat())
+    {
+        GetClassAI()->DoThreatManagement(m_targetCombat);
+        SetActionCooldown(BOT_TICK_COMBAT);
+        return;
+    }
 
     if (!m_targetChanged)
     {
@@ -2372,30 +2390,305 @@ void PlayerbotAI::DoCombatMovement()
 {
     if (!m_targetCombat) return;
 
-    bool meleeReach = m_bot->CanReachWithMeleeAttack(m_targetCombat);
+    // The class AI deliberately parked the bot (stealth opener, waiting on the tank, ...)
+    if (GetClassAI() && GetClassAI()->GetWaitUntil() != 0)
+        return;
 
-    if (m_combatStyle == COMBAT_MELEE
-            && !m_bot->hasUnitState(UNIT_STAT_CHASE)
-            && ((m_movementOrder == MOVEMENT_STAY && meleeReach) || m_movementOrder != MOVEMENT_STAY)
-            && GetClassAI()->GetWaitUntil() == 0)  // Not waiting
+    if (m_movementOrder == MOVEMENT_STAY)
     {
-        // melee combat - chase target if in range or if we are not forced to stay
-        m_bot->GetMotionMaster()->Clear(false);
-        m_bot->GetMotionMaster()->MoveChase(m_targetCombat);
-    }
-    else if (m_combatStyle == COMBAT_RANGED
-             && m_movementOrder != MOVEMENT_STAY
-             && GetClassAI()->GetWaitUntil() == 0)  // Not waiting
-    {
-        // ranged combat - just move within spell range if bot does not have heal orders
-        if (!CanReachWithSpellAttack(m_targetCombat) && !IsHealer())
+        // Told to hold position. Only move when standing still makes the bot completely useless,
+        // that is when it cannot even see its target.
+        if (!m_bot->IsWithinLOSInMap(m_targetCombat))
+            DoRolePositioning(m_targetCombat);
+        else if (m_combatStyle == COMBAT_MELEE && m_bot->CanReachWithMeleeAttack(m_targetCombat)
+                 && !m_bot->hasUnitState(UNIT_STAT_CHASE))
         {
             m_bot->GetMotionMaster()->Clear(false);
             m_bot->GetMotionMaster()->MoveChase(m_targetCombat);
         }
-        else
-            MovementClear();
+        return;
     }
+
+    DoRolePositioning(m_targetCombat);
+}
+
+/**
+ * GetPreferredCombatDistance()
+ * return float The distance the bot wants to keep between itself and its combat target.
+ *
+ * Melee has to be in contact. Everyone else wants to be far enough out that a frontal cone, a cleave
+ * or a melee-range AoE cannot reach them, while staying comfortably inside casting range.
+ */
+float PlayerbotAI::GetPreferredCombatDistance() const
+{
+    if (m_combatStyle == COMBAT_MELEE)
+        return 0.0f;
+
+    return 25.0f;
+}
+
+/**
+ * DoRolePositioning()
+ * return boolean Returns true when a movement order was issued.
+ *
+ * Replaces the old "melee chases, ranged chases until barely in range, healers never move at all"
+ * behaviour:
+ *  - healers follow whoever they have to keep alive instead of the mob, so they cannot end up out of
+ *    range doing nothing for the rest of the fight,
+ *  - ranged hold their distance instead of creeping to the edge of their spell range, which used to
+ *    park them inside every frontal cone,
+ *  - melee that are not tanking move behind the target, both for positional abilities and to stay out
+ *    of cleave.
+ */
+bool PlayerbotAI::DoRolePositioning(Unit* target)
+{
+    if (!target)
+        return false;
+
+    // Moving cancels a cast in progress - let it finish first
+    if (m_bot->IsNonMeleeSpellCasted(true))
+        return false;
+
+    MotionMaster* mm = m_bot->GetMotionMaster();
+
+    if (IsHealer())
+    {
+        // Anchor on the tank when there is one, otherwise on the master, otherwise hold ground.
+        Unit* anchor = GetGroupTank();
+        if (!anchor)
+            anchor = GetMaster();
+
+        if (!anchor || anchor == m_bot)
+        {
+            MovementClear();
+            return false;
+        }
+
+        const float healRange = 25.0f;
+        if (!m_bot->IsWithinDistInMap(anchor, healRange) || !m_bot->IsWithinLOSInMap(anchor))
+        {
+            // Re-issuing MoveFollow every tick would restart the movement and stutter, so only start
+            // it when the bot is not already following.
+            if (mm->GetCurrentMovementGeneratorType() != FOLLOW_MOTION_TYPE)
+            {
+                mm->Clear(false);
+                mm->MoveFollow(anchor, healRange * 0.6f, rand_float(0, 2 * M_PI_F));
+            }
+            return true;
+        }
+
+        // In range and in sight: keep some air around us, then stand still so heals are not interrupted
+        if (DoSpreadOut(5.0f))
+            return true;
+
+        MovementClear();
+        return false;
+    }
+
+    if (m_combatStyle == COMBAT_RANGED)
+    {
+        const float wanted = GetPreferredCombatDistance();
+        const float distance = m_bot->GetDistance(target, true, DIST_CALC_COMBAT_REACH);
+
+        // Too far to cast, no line of sight, or standing in melee range of the mob for no reason
+        if (!CanReachWithSpellAttack(target) || !m_bot->IsWithinLOSInMap(target) || distance < 8.0f)
+        {
+            if (mm->GetCurrentMovementGeneratorType() != CHASE_MOTION_TYPE)
+            {
+                mm->Clear(false);
+                mm->MoveChase(target, wanted);
+            }
+            return true;
+        }
+
+        if (DoSpreadOut(5.0f))
+            return true;
+
+        MovementClear();
+        return false;
+    }
+
+    // Melee
+    if (!m_bot->hasUnitState(UNIT_STAT_CHASE))
+    {
+        // A tank has to keep the mob facing away from the group, so it stays in front.
+        // Everything else attacks from behind: positional abilities need it and it keeps them out of
+        // frontal cones and cleaves.
+        const float angle = IsTank() ? 0.0f : M_PI_F;
+        mm->Clear(false);
+        mm->MoveChase(target, 0.0f, angle);
+        return true;
+    }
+
+    return false;
+}
+
+/**
+ * DoSpreadOut()
+ * return boolean Returns true when the bot moved to break up a clump of group members.
+ *
+ * Bots follow at half a yard by default, so the whole group ends up standing on the same spot and a
+ * single cleave or chain effect hits everyone. Ranged and healers keep some air around themselves.
+ */
+bool PlayerbotAI::DoSpreadOut(float minDistance)
+{
+    if (m_combatStyle == COMBAT_MELEE && !IsHealer())
+        return false;   // melee has to be in contact, they cannot spread
+
+    if (!m_bot->GetGroup() || m_bot->IsNonMeleeSpellCasted(true))
+        return false;
+
+    if (m_bot->hasUnitState(UNIT_STAT_CAN_NOT_MOVE))
+        return false;
+
+    // Find the closest group member that is crowding us
+    Player* crowder = nullptr;
+    float closest = minDistance;
+
+    for (GroupReference* ref = m_bot->GetGroup()->GetFirstMember(); ref; ref = ref->next())
+    {
+        Player* member = ref->getSource();
+        if (!member || member == m_bot || !member->IsAlive() || !member->IsInMap(m_bot))
+            continue;
+
+        const float distance = m_bot->GetDistance(member, true, DIST_CALC_COMBAT_REACH);
+        if (distance < closest)
+        {
+            closest = distance;
+            crowder = member;
+        }
+    }
+
+    if (!crowder)
+        return false;
+
+    // Step directly away from whoever we are standing on
+    const float angle = crowder->GetAngle(m_bot);
+    float x = m_bot->GetPositionX() + minDistance * cos(angle);
+    float y = m_bot->GetPositionY() + minDistance * sin(angle);
+    float z = m_bot->GetPositionZ();
+
+    if (!m_bot->GetMap()->GetHeightInRange(x, y, z))
+        return false;
+
+    m_bot->GetMotionMaster()->MovePoint(0, x, y, z);
+    return true;
+}
+
+/**
+ * GetThreatRatio()
+ * return float The bot's own threat on target relative to the highest threat held by anyone else.
+ *
+ * 0.0f means the bot has no threat at all, 1.0f means it is level with whoever is tanking, and
+ * anything above 1.0f means the bot already has aggro. Returns 0.0f when nobody else holds threat,
+ * because then there is no tank to stay behind and holding damage would achieve nothing.
+ */
+float PlayerbotAI::GetThreatRatio(Unit* target)
+{
+    if (!target)
+        return 0.0f;
+
+    ThreatManager& threatManager = target->getThreatManager();
+
+    const float own = threatManager.getThreat(m_bot);
+    if (own <= 0.0f)
+        return 0.0f;
+
+    float highestOther = 0.0f;
+    for (auto ref : threatManager.getThreatList())
+    {
+        if (!ref || ref->getTarget() == m_bot)
+            continue;
+        if (ref->getThreat() > highestOther)
+            highestOther = ref->getThreat();
+    }
+
+    if (highestOther <= 0.0f)
+        return 0.0f;
+
+    return own / highestOther;
+}
+
+/**
+ * GetThreatCeiling()
+ * return float The threat ratio at which the bot should stop adding damage.
+ *
+ * A melee attacker pulls at 110% of the tank's threat, a ranged one at 130%. Stop a little short of
+ * those so the bot does not overshoot between two AI ticks.
+ */
+float PlayerbotAI::GetThreatCeiling() const
+{
+    return (m_combatStyle == COMBAT_MELEE) ? 0.95f : 1.15f;
+}
+
+/**
+ * ShouldThrottleThreat()
+ * return boolean Returns true when a damage dealer is about to take its target off the tank.
+ */
+bool PlayerbotAI::ShouldThrottleThreat()
+{
+    if (!m_targetCombat)
+        return false;
+
+    // Tanks want threat, and a healer that stops healing to manage threat is worse than useless
+    if (IsTank() || IsHealer())
+        return false;
+
+    // Solo, or with nobody else on the mob, there is no tank to stay behind
+    if (!m_bot->GetGroup())
+        return false;
+
+    return GetThreatRatio(m_targetCombat) >= GetThreatCeiling();
+}
+
+/**
+ * UseResistancePotion()
+ * return boolean Returns true when a school protection potion was used.
+ *
+ * The ORDERS_RESIST_* combat orders could be set but were never acted upon anywhere.
+ */
+bool PlayerbotAI::UseResistancePotion()
+{
+    if (!(m_combatOrder & ORDERS_RESIST))
+        return false;
+
+    struct ResistPotion
+    {
+        uint32 order;
+        uint32 greater;
+        uint32 normal;
+    };
+
+    static const ResistPotion potions[] =
+    {
+        { ORDERS_RESIST_FIRE,   GREATER_FIRE_PROTECTION_POTION,   FIRE_PROTECTION_POTION   },
+        { ORDERS_RESIST_FROST,  GREATER_FROST_PROTECTION_POTION,  FROST_PROTECTION_POTION  },
+        { ORDERS_RESIST_NATURE, GREATER_NATURE_PROTECTION_POTION, NATURE_PROTECTION_POTION },
+        { ORDERS_RESIST_SHADOW, GREATER_SHADOW_PROTECTION_POTION, SHADOW_PROTECTION_POTION },
+    };
+
+    for (const auto& potion : potions)
+    {
+        if (!(m_combatOrder & potion.order))
+            continue;
+
+        for (uint32 itemId : { potion.greater, potion.normal })
+        {
+            Item* item = FindItem(itemId);
+            if (!item)
+                continue;
+
+            // Do not waste a charge while its absorb shield is still up
+            ItemPrototype const* proto = item->GetProto();
+            if (proto && proto->Spells[0].SpellId && m_bot->HasAura(proto->Spells[0].SpellId))
+                return false;
+
+            UseItem(item);
+            return true;
+        }
+    }
+
+    return false;
 }
 
 /*
@@ -3760,7 +4053,9 @@ void PlayerbotAI::MovementReset()
 
         if (m_bot->IsAlive())
         {
-            float angle = rand_float(0, M_PI_F);
+            // Spread over the full circle. This used to be limited to the front half, which bunched
+            // every bot into the same arc in front of the follow target.
+            float angle = rand_float(0, 2 * M_PI_F);
             float dist = rand_float(m_mgr.m_confFollowDistance[0], m_mgr.m_confFollowDistance[1]);
             m_bot->GetMotionMaster()->MoveFollow(m_followTarget, dist, angle);
         }

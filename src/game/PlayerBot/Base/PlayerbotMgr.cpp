@@ -54,9 +54,10 @@ PlayerbotMgr::PlayerbotMgr(Player* const master) : m_master(master)
 {
     // load config variables
     m_confMaxNumBots = botConfig.GetIntDefault("PlayerbotAI.MaxNumBots", 9);
+    m_confAllowCrossAccountBots = botConfig.GetBoolDefault("PlayerbotAI.AllowCrossAccountBots", false);
     m_confDebugWhisper = botConfig.GetBoolDefault("PlayerbotAI.DebugWhisper", false);
-    m_confFollowDistance[0] = botConfig.GetFloatDefault("PlayerbotAI.FollowDistanceMin", 0.5f);
-    m_confFollowDistance[1] = botConfig.GetFloatDefault("PlayerbotAI.FollowDistanceMax", 1.0f);
+    m_confFollowDistance[0] = botConfig.GetFloatDefault("PlayerbotAI.FollowDistanceMin", 2.0f);
+    m_confFollowDistance[1] = botConfig.GetFloatDefault("PlayerbotAI.FollowDistanceMax", 6.0f);
     m_confCollectCombat = botConfig.GetBoolDefault("PlayerbotAI.Collect.Combat", true);
     m_confCollectQuest = botConfig.GetBoolDefault("PlayerbotAI.Collect.Quest", true);
     m_confCollectProfession = botConfig.GetBoolDefault("PlayerbotAI.Collect.Profession", true);
@@ -1117,8 +1118,11 @@ bool ChatHandler::HandlePlayerbotCommand(char* args)
         return false;
     }
 
+    // Restricting bots to the master's own account makes it impossible for a single player to field
+    // enough characters for a raid. PlayerbotAI.AllowCrossAccountBots lifts that restriction; it is
+    // off by default because on a shared realm it would let anyone drive other people's characters.
     uint32 accountId = sObjectMgr.GetPlayerAccountIdByGUID(guid);
-    if (accountId != m_session->GetAccountId())
+    if (accountId != m_session->GetAccountId() && !botConfig.GetBoolDefault("PlayerbotAI.AllowCrossAccountBots", false))
     {
         PSendSysMessage("|cffff0000You may only add bots from the same account.");
         SetSentErrorMessage(true);

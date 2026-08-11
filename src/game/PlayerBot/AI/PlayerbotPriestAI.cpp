@@ -554,6 +554,23 @@ bool PlayerbotPriestAI::BuffHelper(PlayerbotAI* ai, uint32 spellId, Unit* target
     return ai->Buff(spellId, target) == SPELL_CAST_OK;
 }
 
+/**
+ * DoThreatManagement()
+ * Fade sheds a chunk of threat. The priest used to cast it blind, without any relation to how much
+ * threat it actually had.
+ */
+CombatManeuverReturns PlayerbotPriestAI::DoThreatManagement(Unit* pTarget)
+{
+    if (!pTarget || !m_bot.IsAlive())
+        return RETURN_NO_ACTION_OK;
+
+    if (FADE > 0 && m_bot.IsSpellReady(FADE) && !m_bot.HasAura(FADE, EFFECT_INDEX_0)
+            && m_ai.CastSpell(FADE, m_bot) == SPELL_CAST_OK)
+        return RETURN_CONTINUE;
+
+    return RETURN_NO_ACTION_OK;
+}
+
 bool PlayerbotPriestAI::CastHoTOnTank()
 {
     if (!m_ai.IsHealer()) return false;
