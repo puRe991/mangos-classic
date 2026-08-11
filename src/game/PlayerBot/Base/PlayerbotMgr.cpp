@@ -233,7 +233,7 @@ void PlayerbotMgr::HandleMasterIncomingPacket(const WorldPacket& packet)
                     {
                         std::ostringstream out;
                         out << "CurrentTime: " << CurrentTime()
-                            << " m_ignoreAIUpdatesUntilTime: " << pBot->m_ignoreAIUpdatesUntilTime;
+                            << " action cooldown (ms): " << pBot->GetActionCooldown();
                         ch.SendSysMessage(out.str().c_str());
                     }
                     {
@@ -774,8 +774,8 @@ void PlayerbotMgr::HandleMasterOutgoingPacket(const WorldPacket& packet)
                     // If master dismounted, do so
                     else if (!GetMaster()->IsMounted() && bot->IsMounted())    // only execute code if master is the one who dismounted
                     {
-                        WorldPacket emptyPacket;
-                        bot->GetSession()->HandleCancelMountAuraOpcode(emptyPacket);  //updated code
+                        // WorldSession::HandleCancelMountAuraOpcode was removed upstream; drop the mount aura directly
+                        bot->RemoveSpellsCausingAura(SPELL_AURA_MOUNTED);
                     }
                 }
                 break;

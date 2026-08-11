@@ -661,7 +661,7 @@ bool PlayerbotPaladinAI::BuffHelper(PlayerbotAI* ai, uint32 spellId, Unit* targe
             }
             break;
         case CLASS_HUNTER:
-            if (pet && ai->CanReceiveSpecificSpell(SPELL_BLESSING, pet) && !pet->HasAuraType(SPELL_AURA_MOD_UNATTACKABLE))
+            if (pet && !pet->HasAuraType(SPELL_AURA_MOD_UNATTACKABLE))
             {
                 petSpellId = c->BLESSING_OF_MIGHT;
                 if (!petSpellId)
@@ -670,6 +670,9 @@ bool PlayerbotPaladinAI::BuffHelper(PlayerbotAI* ai, uint32 spellId, Unit* targe
                     if (!petSpellId)
                         petSpellId = c->BLESSING_OF_SANCTUARY;
                 }
+                // only one blessing of this paladin can sit on a target at a time
+                if (petSpellId && !ai->CanReceiveSpecificSpell(petSpellId, pet))
+                    petSpellId = 0;
             }
         case CLASS_ROGUE:
         case CLASS_WARRIOR:
@@ -686,7 +689,7 @@ bool PlayerbotPaladinAI::BuffHelper(PlayerbotAI* ai, uint32 spellId, Unit* targe
             }
             break;
         case CLASS_WARLOCK:
-            if (pet && ai->CanReceiveSpecificSpell(SPELL_BLESSING, pet) && !pet->HasAuraType(SPELL_AURA_MOD_UNATTACKABLE))
+            if (pet && !pet->HasAuraType(SPELL_AURA_MOD_UNATTACKABLE))
             {
                 if (pet->GetPowerType() == POWER_MANA)
                     petSpellId = c->BLESSING_OF_WISDOM;
@@ -699,6 +702,9 @@ bool PlayerbotPaladinAI::BuffHelper(PlayerbotAI* ai, uint32 spellId, Unit* targe
                     if (!petSpellId)
                         petSpellId = c->BLESSING_OF_SANCTUARY;
                 }
+                // only one blessing of this paladin can sit on a target at a time
+                if (petSpellId && !ai->CanReceiveSpecificSpell(petSpellId, pet))
+                    petSpellId = 0;
             }
         case CLASS_PRIEST:
         case CLASS_MAGE:

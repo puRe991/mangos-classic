@@ -129,6 +129,19 @@ enum HealingItemDisplayId
     MINOR_HEALING_POTION                = 15710
 };
 
+// Item entries of the school protection potions, used to honour the ORDERS_RESIST_* combat orders
+enum ProtectionPotionsId
+{
+    FIRE_PROTECTION_POTION              = 6049,
+    GREATER_FIRE_PROTECTION_POTION      = 13457,
+    FROST_PROTECTION_POTION             = 6050,
+    GREATER_FROST_PROTECTION_POTION     = 13456,
+    NATURE_PROTECTION_POTION            = 6052,
+    GREATER_NATURE_PROTECTION_POTION    = 13458,
+    SHADOW_PROTECTION_POTION            = 6048,
+    GREATER_SHADOW_PROTECTION_POTION    = 13459
+};
+
 enum MainSpec
 {
     MAGE_SPEC_FIRE              = 41,
@@ -178,6 +191,22 @@ enum CombatManeuverReturns
 class PlayerbotAI
 {
     public:
+        // AI tick rates, in milliseconds.
+        // The AI used to be gated on a whole-second granularity which capped every bot at roughly one
+        // action per second: far too slow to keep a rotation on the global cooldown, to land an
+        // interrupt or to react to a tank taking a spike of damage.
+        enum BotTickRate
+        {
+            BOT_TICK_COMBAT     = 200,      // reaction time while fighting
+            BOT_TICK_NORMAL     = 1000,     // out of combat but something to do (looting, buffing, ...)
+            BOT_TICK_IDLE       = 2000      // nothing to do
+        };
+
+        // Padding added on top of a spell cast time before the bot considers itself free again.
+        static const uint32 BOT_CAST_PADDING_MS = 200;
+        // Global cooldown assumed for instant casts that trigger it.
+        static const uint32 BOT_GCD_MS = 1500;
+
         enum ScenarioType
         {
             SCENARIO_PVE,
@@ -419,7 +448,7 @@ class PlayerbotAI
         bool HasAura(const char* spellName, const Unit& player) const;
         bool HasAura(const char* spellName) const;
 
-        bool CanReceiveSpecificSpell(uint8 spec, Unit* target) const;
+        bool CanReceiveSpecificSpell(uint32 spellId, Unit* target) const;
 
         bool PickPocket(Unit* pTarget);
         bool HasTool(uint32 TC);        // TODO implement this for opening lock
@@ -493,7 +522,32 @@ class PlayerbotAI
         Unit* GetCurrentTarget() { return m_targetCombat; };
         void DoNextCombatManeuver();
         void DoCombatMovement();
-        void SetIgnoreUpdateTime(uint8 t = 0) { m_ignoreAIUpdatesUntilTime = time(nullptr) + t; };
+
+        // --- threat management -------------------------------------------------------------
+        // Ratio of the bot's own threat against the highest threat on that target.
+        // 1.0f means the bot is the current threat leader, 0.0f means no threat at all.
+        float GetThreatRatio(Unit* target);
+        // True when a non-tank bot is close enough to the threat ceiling that it should hold back.
+        bool ShouldThrottleThreat();
+        // Threat ratio above which a non-tank stops adding damage (melee pull at 1.1, ranged at 1.3).
+        float GetThreatCeiling() const;
+
+        // --- positioning -------------------------------------------------------------------
+        // Distance the bot wants to keep from its combat target, given its role.
+        float GetPreferredCombatDistance() const;
+        // Move to a sensible spot for the bot's role. Returns true when a movement was ordered.
+        bool DoRolePositioning(Unit* target);
+        // Spread bots out so a single cleave/AoE cannot hit the whole group.
+        bool DoSpreadOut(float minDistance);
+
+        // --- survival ----------------------------------------------------------------------
+        // Use a protection potion matching the resistance orders the bot was given.
+        bool UseResistancePotion();
+        // Legacy second-granularity API, kept because a lot of the class AIs use it to wait out a cast.
+        void SetIgnoreUpdateTime(uint8 t = 0) { m_actionCooldown = uint32(t) * IN_MILLISECONDS; };
+        // Millisecond granularity - preferred for anything that happens during combat.
+        void SetActionCooldown(uint32 ms) { m_actionCooldown = ms; };
+        uint32 GetActionCooldown() const { return m_actionCooldown; };
         time_t CurrentTime() { return time(nullptr); };
 
         Player* GetPlayerBot() const { return m_bot; }
@@ -632,9 +686,9 @@ class PlayerbotAI
         Player* const m_bot;
         PlayerbotClassAI* m_classAI;
 
-        // ignores AI updates until time specified
+        // remaining time (ms) before the AI is allowed to act again
         // no need to waste CPU cycles during casting etc
-        time_t m_ignoreAIUpdatesUntilTime;
+        uint32 m_actionCooldown;
 
         CombatStyle m_combatStyle;
         CombatOrderType m_combatOrder;

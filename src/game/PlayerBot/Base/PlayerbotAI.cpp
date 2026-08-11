@@ -74,7 +74,7 @@ class PlayerbotChatHandler : protected ChatHandler
 };
 
 PlayerbotAI::PlayerbotAI(PlayerbotMgr &mgr, Player* const bot, bool debugWhisper) :
-    m_mgr(mgr), m_bot(bot), m_classAI(0), m_ignoreAIUpdatesUntilTime(CurrentTime()),
+    m_mgr(mgr), m_bot(bot), m_classAI(0), m_actionCooldown(0),
     m_combatOrder(ORDERS_NONE), m_ScenarioType(SCENARIO_PVE),
     m_CurrentlyCastingSpellId(0), m_spellIdCommand(0),
     m_targetGuidCommand(ObjectGuid()),
@@ -818,7 +818,7 @@ void PlayerbotAI::SendOrders(Player& /*player*/)
         else if (m_movementOrder == MOVEMENT_STAY)
             out << "STAY";
         out << ". Got " << m_attackerInfo.size() << " attacker(s) in list.";
-        out << " Next action in " << (m_ignoreAIUpdatesUntilTime - time(0)) << "sec.";
+        out << " Next action in " << m_actionCooldown << "ms.";
     }
 
     TellMaster(out.str().c_str());
@@ -3868,16 +3868,26 @@ void PlayerbotAI::Announce(AnnounceFlags msg)
 // hasUnitState(FLAG) FLAG like: UNIT_STAT_ROOT, UNIT_STAT_CONFUSED, UNIT_STAT_STUNNED
 // hasAuraType
 
-void PlayerbotAI::UpdateAI(const uint32 /*p_time*/)
+void PlayerbotAI::UpdateAI(const uint32 p_time)
 {
     if (GetClassAI()->GetWaitUntil() <= CurrentTime())
         GetClassAI()->ClearWait();
 
-    if (CurrentTime() < m_ignoreAIUpdatesUntilTime)
-        return;
+    // Burn down the action cooldown with the real world tick instead of gating on whole seconds.
+    // Without this the bot can never act more than once per second, which is not enough to keep a
+    // rotation on the global cooldown, land an interrupt or react to a damage spike.
+    if (m_actionCooldown)
+    {
+        if (m_actionCooldown > p_time)
+        {
+            m_actionCooldown -= p_time;
+            return;
+        }
+        m_actionCooldown = 0;
+    }
 
-    // default updates occur every two seconds
-    SetIgnoreUpdateTime(2);
+    // Default pacing: fast while fighting, relaxed otherwise. Anything below may override it.
+    SetActionCooldown(m_bot->IsInCombat() ? BOT_TICK_COMBAT : BOT_TICK_IDLE);
 
     if (m_botState == BOTSTATE_LOADING)
     {
@@ -3937,8 +3947,9 @@ void PlayerbotAI::UpdateAI(const uint32 /*p_time*/)
             time_t resurrect_time = corpse->GetGhostTime() + m_bot->GetCorpseReclaimDelay(corpse->GetType() == CORPSE_RESURRECTABLE_PVP);
             if (resurrect_time > CurrentTime())
             {
-                SetIgnoreUpdateTime(resurrect_time);
-                // DEBUG_LOG ("[PlayerbotAI]: UpdateAI - %s has to wait for %d seconds to revive...", m_bot->GetName(), m_ignoreAIUpdatesUntilTime-CurrentTime() );
+                // This used to pass an absolute timestamp into a uint8 parameter, which truncated to
+                // an essentially random wait. Wait for the remaining delay instead.
+                SetActionCooldown(uint32(resurrect_time - CurrentTime()) * IN_MILLISECONDS);
                 return;
             }
             // resurrect now
@@ -3989,7 +4000,7 @@ void PlayerbotAI::UpdateAI(const uint32 /*p_time*/)
 
     // if we are casting a spell then interrupt it
     // unless it is a positive spell then bot is helping a friendly unit and the death of an enemy target should not prevent this
-    // make sure any actions that cast a spell set a proper m_ignoreAIUpdatesUntilTime!
+    // make sure any actions that cast a spell set a proper action cooldown!
     Spell* const pSpell = GetCurrentSpell();
     if (pSpell && !(pSpell->IsChannelActive() || pSpell->IsAutoRepeat()) && !IsPositiveSpell(pSpell->m_spellInfo->Id))
     {
@@ -3998,53 +4009,6 @@ void PlayerbotAI::UpdateAI(const uint32 /*p_time*/)
         return;
     }
 
-<<<<<<< HEAD
-=======
-    if (m_botState == BOTSTATE_TAME)
-    {
-        Unit* pTarget = ObjectAccessor::GetUnit(*m_bot, m_targetGuidCommand);
-        if (!pTarget)
-            return;
-
-        m_bot->SetSelectionGuid(m_targetGuidCommand);
-
-        if (!In_Range(pTarget, TAME_BEAST_1))
-            m_bot->clearUnitState(UNIT_STAT_CHASE);
-
-        if (!m_bot->hasUnitState(UNIT_STAT_CHASE))
-        {
-            m_bot->GetMotionMaster()->MoveChase(pTarget);
-            return;
-        }
-
-        SpellEntry const* spellInfo = sSpellTemplate.LookupEntry<SpellEntry>(TAME_BEAST_1);
-        if (!spellInfo)
-            return;
-
-        Spell* spell = new Spell(m_bot, spellInfo, false);
-        if (!spell)
-            return;
-
-        if (m_bot->GetPetGuid() || spell->CheckCast(true) != SPELL_CAST_OK || !pTarget ||
-                pTarget->IsDead() || !m_bot->IsInMap(pTarget) || !(((Creature*) pTarget)->GetCreatureInfo()->HasFlag(CreatureTypeFlags::TAMEABLE)))
-        {
-            MovementReset();
-            m_bot->SetSelectionGuid(ObjectGuid());
-            SetState(BOTSTATE_NORMAL);
-            SetIgnoreUpdateTime(0);
-        }
-        else if (!m_bot->HasAura(TAME_BEAST_1, EFFECT_INDEX_1))
-        {
-            m_bot->SetFacingTo(m_bot->GetAngle(pTarget));
-            SpellCastTargets targets;
-            targets.setUnitTarget(pTarget);
-            spell->SpellStart(&targets);
-            SetIgnoreUpdateTime(10);
-        }
-        return;
-    }
-
->>>>>>> 9a3287fd794 (StaticFlags: Implement CreatureTypeFlags from StaticFlags)
     // direct cast command from master
     if (m_spellIdCommand != 0)
     {
@@ -4064,8 +4028,8 @@ void PlayerbotAI::UpdateAI(const uint32 /*p_time*/)
     //if master is unmounted, unmount the bot
     if (!GetMaster()->IsMounted() && m_bot->IsMounted())
     {
-        WorldPacket emptyPacket;
-        m_bot->GetSession()->HandleCancelMountAuraOpcode(emptyPacket);  //updated code
+        // WorldSession::HandleCancelMountAuraOpcode was removed upstream; drop the mount aura directly
+        m_bot->RemoveSpellsCausingAura(SPELL_AURA_MOUNTED);
 
         return;
     }
@@ -4117,7 +4081,7 @@ void PlayerbotAI::UpdateAI(const uint32 /*p_time*/)
     if (m_botState == BOTSTATE_FLYING)
     {
         /* std::ostringstream out;
-        out << "Taxi: " << m_bot->GetName() << m_ignoreAIUpdatesUntilTime;
+        out << "Taxi: " << m_bot->GetName() << m_actionCooldown;
         TellMaster(out.str().c_str()); */
         DoFlight();
         SetState(BOTSTATE_NORMAL);
@@ -4515,16 +4479,47 @@ SpellCastResult PlayerbotAI::SelfBuff(uint32 spellId)
 }
 
 // Checks if spell is single per target per caster and will make any effect on target
-bool PlayerbotAI::CanReceiveSpecificSpell(uint8 spec, Unit* target) const
+/**
+ * CanReceiveSpecificSpell()
+ * return bool Returns true when the bot may put spellId on target, false when target already carries
+ * an aura from this same bot that the new one would collide with (paladin blessings, warlock armors, ...).
+ *
+ * The core used to expose a SpellSpecific classification that answered this. It has since been removed,
+ * so the collision is derived directly from the spell data: same spell, another rank of the same spell,
+ * or a spell of the same class family sharing family flags.
+ */
+bool PlayerbotAI::CanReceiveSpecificSpell(uint32 spellId, Unit* target) const
 {
-    if (IsSpellSpecificUniquePerCaster(SpellSpecific(spec)))
+    if (!target || !spellId)
+        return false;
+
+    SpellEntry const* pSpellInfo = sSpellTemplate.LookupEntry<SpellEntry>(spellId);
+    if (!pSpellInfo)
+        return false;
+
+    Unit::SpellAuraHolderMap const& holders = target->GetSpellAuraHolderMap();
+    for (const auto& itr : holders)
     {
-        Unit::SpellAuraHolderMap holders = target->GetSpellAuraHolderMap();
-        Unit::SpellAuraHolderMap::iterator it;
-        for (it = holders.begin(); it != holders.end(); ++it)
-            if ((*it).second->GetCasterGuid() == m_bot->GetObjectGuid() && IsSpellSpecificIdentical(GetSpellSpecific((*it).second->GetId()), SpellSpecific(spec)))
-                return false;
+        SpellAuraHolder* holder = itr.second;
+        if (!holder || holder->GetCasterGuid() != m_bot->GetObjectGuid())
+            continue;
+
+        SpellEntry const* pExisting = holder->GetSpellProto();
+        if (!pExisting)
+            continue;
+
+        // The very same buff, or a different rank of it, is already up
+        if (pExisting->Id == pSpellInfo->Id || sSpellMgr.IsSpellAnotherRankOfSpell(pExisting->Id, pSpellInfo->Id))
+            return false;
+
+        // Two spells of the same class family sharing family flags cannot coexist from a single caster
+        if (pSpellInfo->SpellFamilyName != SPELLFAMILY_GENERIC
+                && pExisting->SpellFamilyName == pSpellInfo->SpellFamilyName
+                && !pExisting->SpellFamilyFlags.Empty()
+                && pExisting->IsFitToFamily(SpellFamily(pSpellInfo->SpellFamilyName), pSpellInfo->SpellFamilyFlags))
+            return false;
     }
+
     return true;
 }
 
@@ -5733,13 +5728,14 @@ void PlayerbotAI::EquipItem(Item* src_Item)
 
         // check dest->src move possibility
         ItemPosCountVec sSrc;
+        uint8 srcBagSlot = NULL_SLOT;
         if (m_bot->IsInventoryPos(src))
         {
-            msg = m_bot->CanStoreItem(src_bagIndex, src_slot, sSrc, dest_Item, true);
+            msg = m_bot->CanStoreItem(src_bagIndex, src_slot, sSrc, dest_Item, srcBagSlot, true);
             if (msg != EQUIP_ERR_OK)
-                msg = m_bot->CanStoreItem(src_bagIndex, NULL_SLOT, sSrc, dest_Item, true);
+                msg = m_bot->CanStoreItem(src_bagIndex, NULL_SLOT, sSrc, dest_Item, srcBagSlot, true);
             if (msg != EQUIP_ERR_OK)
-                msg = m_bot->CanStoreItem(NULL_BAG, NULL_SLOT, sSrc, dest_Item, true);
+                msg = m_bot->CanStoreItem(NULL_BAG, NULL_SLOT, sSrc, dest_Item, srcBagSlot, true);
         }
 
         if (msg != EQUIP_ERR_OK)
@@ -5944,7 +5940,8 @@ bool PlayerbotAI::Withdraw(const uint32 itemid)
         std::ostringstream report;
 
         ItemPosCountVec dest;
-        InventoryResult msg = m_bot->CanStoreItem(NULL_BAG, NULL_SLOT, dest, pItem, false);
+        uint8 destBagSlot = NULL_SLOT;
+        InventoryResult msg = m_bot->CanStoreItem(NULL_BAG, NULL_SLOT, dest, pItem, destBagSlot, false);
         if (msg != EQUIP_ERR_OK)
         {
             m_bot->SendEquipError(msg, pItem, nullptr);
@@ -5970,7 +5967,8 @@ bool PlayerbotAI::Deposit(const uint32 itemid)
         std::ostringstream report;
 
         ItemPosCountVec dest;
-        InventoryResult msg = m_bot->CanBankItem(NULL_BAG, NULL_SLOT, dest, pItem, false);
+        uint8 destBagSlot = NULL_SLOT;
+        InventoryResult msg = m_bot->CanBankItem(NULL_BAG, NULL_SLOT, dest, pItem, false, destBagSlot);
         if (msg != EQUIP_ERR_OK)
         {
             m_bot->SendEquipError(msg, pItem, nullptr);
