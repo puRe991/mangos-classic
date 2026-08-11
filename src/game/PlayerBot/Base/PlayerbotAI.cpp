@@ -129,6 +129,23 @@ Player* PlayerbotAI::GetMaster() const
     return m_mgr.GetMaster();
 }
 
+/**
+ * FindNearestHostileTo()
+ * return Unit* The closest living hostile unit within range of pWho, or nullptr when the area is clear.
+ */
+static Unit* FindNearestHostileTo(Player* pWho, float range)
+{
+    if (!pWho || !pWho->IsInWorld())
+        return nullptr;
+
+    Unit* pHostile = nullptr;
+    MaNGOS::AnyUnfriendlyUnitInObjectRangeCheck check(pWho, range);
+    MaNGOS::UnitSearcher<MaNGOS::AnyUnfriendlyUnitInObjectRangeCheck> searcher(pHostile, check);
+    Cell::VisitAllObjects(pWho, searcher, range);
+
+    return pHostile;
+}
+
 bool PlayerbotAI::CanReachWithSpellAttack(Unit* target)
 {
     bool inrange = false;
@@ -4247,6 +4264,17 @@ void PlayerbotAI::UpdateAI(const uint32 p_time)
                 SetActionCooldown(uint32(resurrect_time - CurrentTime()) * IN_MILLISECONDS);
                 return;
             }
+            // Reviving happens at the corpse, which after a raid wipe sits in the middle of whatever
+            // killed the group. Coming back up inside a pack just feeds it another corpse, so wait
+            // until nothing hostile is standing on the spot.
+            if (Unit* nearbyHostile = FindNearestHostileTo(m_bot, 25.0f))
+            {
+                DEBUG_LOG("[PlayerbotAI]: UpdateAI - %s waits with reviving, %s is next to its corpse",
+                          m_bot->GetName(), nearbyHostile->GetName());
+                SetActionCooldown(10 * IN_MILLISECONDS);
+                return;
+            }
+
             // resurrect now
             // DEBUG_LOG ("[PlayerbotAI]: UpdateAI - Reviving %s to corpse...", m_bot->GetName() );
 
