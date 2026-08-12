@@ -75,6 +75,9 @@ class PlayerbotClassAI
         virtual void DoNonCombatActions();
         bool EatDrinkBandage(bool bMana = true, unsigned char foodPercent = 50, unsigned char drinkPercent = 50, unsigned char bandagePercent = 70);
 
+        // Move out of the ground effect of a specific spell. Used by the raid boss scripts.
+        bool FleeFromAoEIfCan(uint32 spellId, Unit* pTarget);
+
         // Scan for hostile ground effects the bot is standing in and move out of them.
         // Returns true when a movement was ordered, in which case the caller must not act this tick.
         bool AvoidAoE(Unit* pTarget);
@@ -117,7 +120,6 @@ class PlayerbotClassAI
         Player* GetDispelTarget(DispelType dispelType, JOB_TYPE type = JOB_ALL, bool bMustBeOOC = false);
         Player* GetResurrectionTarget(JOB_TYPE type = JOB_ALL, bool bMustBeOOC = true);
 
-        bool FleeFromAoEIfCan(uint32 spellId, Unit* pTarget);
         bool FleeFromTrapGOIfCan(uint32 goEntry, Unit* pTarget);
         bool FleeFromNpcWithAuraIfCan(uint32 NpcEntry, uint32 spellId, Unit* pTarget);
         bool FleeFromPointIfCan(uint32 radius, Unit* pTarget, float x0, float y0, float z0, float forcedAngle = 0.0f);

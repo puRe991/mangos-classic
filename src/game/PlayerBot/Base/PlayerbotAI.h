@@ -31,6 +31,7 @@ class Player;
 class Unit;
 class Object;
 class Item;
+class Creature;
 class PlayerbotClassAI;
 class PlayerbotMgr;
 
@@ -539,6 +540,9 @@ class PlayerbotAI
         bool DoRolePositioning(Unit* target);
         // Spread bots out so a single cleave/AoE cannot hit the whole group.
         bool DoSpreadOut(float minDistance);
+
+        // Boss creature the bot is currently engaged with, when a raid script exists for it.
+        Creature* FindEncounterBoss();
 
         // --- survival ----------------------------------------------------------------------
         // Use a protection potion matching the resistance orders the bot was given.

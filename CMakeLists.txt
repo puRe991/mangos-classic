@@ -257,6 +257,11 @@ if(WIN32 AND NOT MSVC AND (BUILD_GAME_SERVER OR BUILD_LOGIN_SERVER OR BUILD_EXTR
     find_package(MySQL REQUIRED)
   endif()
   find_package(OpenSSL REQUIRED)
+  # A statically linked MySQL/MariaDB client pulls in the Windows crypto, SSPI and socket APIs, and a
+  # static OpenSSL needs the certificate store. MSVC resolves these through #pragma comment(lib),
+  # which MinGW does not honour, so they have to be named explicitly.
+  list(APPEND MYSQL_LIBRARY bcrypt crypt32 secur32 ws2_32 wsock32 shlwapi iphlpapi)
+  list(APPEND OPENSSL_LIBRARIES crypt32 ws2_32)
   message(STATUS "MinGW: using MySQL library ${MYSQL_LIBRARY}")
   message(STATUS "MinGW: using OpenSSL libraries ${OPENSSL_LIBRARIES}")
 endif()

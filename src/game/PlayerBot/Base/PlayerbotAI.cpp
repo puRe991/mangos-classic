@@ -44,6 +44,7 @@
 #include "../../Tools/Language.h"
 #include "../../World/World.h"
 
+#include "../Raid/PlayerbotBossAI.h"
 #include "../AI/PlayerbotDruidAI.h"
 #include "../AI/PlayerbotHunterAI.h"
 #include "../AI/PlayerbotMageAI.h"
@@ -127,6 +128,35 @@ PlayerbotAI::~PlayerbotAI()
 Player* PlayerbotAI::GetMaster() const
 {
     return m_mgr.GetMaster();
+}
+
+/**
+ * FindEncounterBoss()
+ * return Creature* The boss the bot is currently fighting, when a raid script is registered for it.
+ *
+ * Checks the current target first, then everything that is in combat with the group. The latter list
+ * is refreshed every tick anyway, so this costs no grid search.
+ */
+Creature* PlayerbotAI::FindEncounterBoss()
+{
+    if (PlayerbotBossAIRegistry::instance().IsEmpty())
+        return nullptr;
+
+    if (m_targetCombat && m_targetCombat->GetTypeId() == TYPEID_UNIT
+            && PlayerbotBossAIRegistry::instance().Find(m_targetCombat->GetEntry()))
+        return static_cast<Creature*>(m_targetCombat);
+
+    for (const auto& itr : m_attackerInfo)
+    {
+        Unit* attacker = itr.second.attacker;
+        if (!attacker || attacker->GetTypeId() != TYPEID_UNIT || !attacker->IsAlive())
+            continue;
+
+        if (PlayerbotBossAIRegistry::instance().Find(attacker->GetEntry()))
+            return static_cast<Creature*>(attacker);
+    }
+
+    return nullptr;
 }
 
 /**
@@ -2364,6 +2394,22 @@ void PlayerbotAI::DoNextCombatManeuver()
             case RETURN_NO_ACTION_OK:
             default: // assume no action -> no return
                 m_targetChanged = false;
+        }
+    }
+
+    // A raid boss script gets the first say: an encounter mechanic always outranks a rotation step,
+    // and it also outranks the generic ground effect handling, because several mechanics need the
+    // opposite reaction (running away from the raid rather than away from a spot on the floor).
+    if (Creature* encounterBoss = FindEncounterBoss())
+    {
+        if (PlayerbotBossAI* script = PlayerbotBossAIRegistry::instance().Find(encounterBoss->GetEntry()))
+        {
+            PlayerbotBossContext ctx(*this, *m_bot, encounterBoss);
+            if (script->OnCombatTick(ctx))
+            {
+                SetActionCooldown(BOT_TICK_COMBAT);
+                return;
+            }
         }
     }
 
